@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bubble Pop</title>
+<meta name="claude:search" content="A touch game for toddlers on phones. Colorful bubbles with animals, fruits and vegetables float up the screen. Tapping a bubble pops it with a sound, confetti and a spoken name. Dragging a finger leaves a rainbow trail. Similar to bubble popping baby games.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-family:"Trebuchet MS",system-ui,sans-serif}
+body{background:linear-gradient(#7fd8ff,#c9f0ff 60%,#ffe9f3)}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#word{position:fixed;left:0;right:0;top:calc(env(safe-area-inset-top,0px) + 4vh);text-align:center;font-size:12vw;font-weight:900;color:#fff;text-shadow:0 3px 0 rgba(0,0,0,.25),0 0 14px rgba(0,0,0,.2);pointer-events:none;opacity:0;transition:opacity .3s}
+#word.on{opacity:1}
+#start{position:fixed;inset:0;background:#7c5cff;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3vh;text-align:center;z-index:5;padding:24px}
+#start h1{font-size:12vw;margin:0}
+#start p{font-size:5vw;margin:0;max-width:22em}
+button{font:inherit;font-size:9vw;font-weight:800;padding:.35em 1.1em;border:0;border-radius:99px;background:#ffd23f;color:#3b2a00;box-shadow:0 .12em 0 #c99a00}
+#ctl{position:fixed;top:calc(env(safe-area-inset-top,0px) + 8px);right:8px;display:none;gap:8px;z-index:4}
+#ctl button{font-size:16px;padding:10px 14px;background:rgba(255,255,255,.75);color:#333;box-shadow:none}
+.ov{position:fixed;inset:0;background:rgba(40,20,90,.88);color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:3vh;z-index:6;text-align:center;padding:24px}
+.ov h1{font-size:11vw;margin:0}.ov p{font-size:5vw;margin:0}.ov button{font-size:7vw}
+.hold{background:#ffd23f!important;transform:scale(1.12)}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="word"></div>
+<div id="ctl"><button id="bp" class="hb" aria-label="Pause">⏸</button><button id="bx" class="hb" aria-label="Close">✕</button></div>
+<div id="paused" class="ov"><h1>⏸ Paused</h1><button id="resume" class="hb">Hold to resume</button><button id="quit" class="hb">Hold to close</button></div>
+<div id="closed" class="ov"><h1>👋 Bye bye!</h1><p>The game is closed. You can close this tab now.</p><button id="again">Play again</button></div>
+<div id="start">
+  <h1>🫧 Bubble Pop 🐠</h1>
+  <p>Tap the bubbles to pop them. Slide your finger to paint rainbows!</p>
+  <p style="font-size:4vw;opacity:.85">Parents: hold ⏸ or ✕ (top right) for half a second to pause or close.</p>
+  <button id="go">▶ Play</button>
+</div>
+<script>
+const ITEMS=[['🍎','Apple'],['🍌','Banana'],['🥕','Carrot'],['🐶','Dog'],['🐘','Elephant'],['🐸','Frog'],['🍇','Grapes'],['🐴','Horse'],['🦁','Lion'],['🐵','Monkey'],['🍊','Orange'],['🐧','Penguin'],['🐰','Rabbit'],['🍅','Tomato'],['🍉','Watermelon'],['🦓','Zebra'],['🐱','Cat'],['🐮','Cow'],['🐷','Pig'],['🐥','Chick'],['🐟','Fish'],['🦆','Duck'],['🍓','Strawberry'],['🥦','Broccoli'],['🌽','Corn'],['🐢','Turtle'],['🦋','Butterfly'],['🐝','Bee']];
+const cv=document.getElementById('c'),cx=cv.getContext('2d');
+let W,H,dpr=Math.min(devicePixelRatio||1,2);
+function rs(){W=innerWidth;H=innerHeight;cv.width=W*dpr;cv.height=H*dpr;cx.setTransform(dpr,0,0,dpr,0,0)}
+rs();addEventListener('resize',rs);
+let bubbles=[],parts=[],trail=[],playing=false,paused=false,ac=null,wt=null;
+const pent=[0,2,4,7,9,12,14,16];
+function tone(i,type){
+  try{
+    ac=ac||new (window.AudioContext||window.webkitAudioContext)();
+    if(ac.state==='suspended')ac.resume();
+    const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime;
+    o.type=type||'sine';o.frequency.value=330*Math.pow(2,pent[i%pent.length]/12);
+    o.frequency.exponentialRampToValueAtTime(o.frequency.value*1.5,t+.12);
+    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.35,t+.02);g.gain.exponentialRampToValueAtTime(.0001,t+.5);
+    o.connect(g);g.connect(ac.destination);o.start();o.stop(t+.55);
+  }catch(e){}
+}
+function say(t){
+  try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.rate=.85;u.pitch=1.4;speechSynthesis.speak(u)}catch(e){}
+  const w=document.getElementById('word');w.textContent=t;w.classList.add('on');
+  clearTimeout(wt);wt=setTimeout(()=>w.classList.remove('on'),1500);
+}
+function spawn(){
+  if(bubbles.length>=9)return;
+  const it=ITEMS[Math.floor(Math.random()*ITEMS.length)];
+  const r=Math.max(46,Math.min(W*.14,70))+Math.random()*16;
+  bubbles.push({x:r+Math.random()*(W-2*r),y:H+r,r,vy:.8+Math.random()*1.1,ph:Math.random()*6,
+    e:it[0],n:it[1],h:Math.floor(Math.random()*360),i:Math.floor(Math.random()*8)});
+}
+function burst(x,y,e,h){
+  for(let k=0;k<26;k++){
+    const a=Math.random()*6.28,s=2+Math.random()*7;
+    parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-3,l:1,s:14+Math.random()*22,
+      e:k%3===0?e:null,c:`hsl(${(h+Math.random()*120)%360},90%,60%)`});
+  }
+}
+function hit(x,y){
+  for(let i=bubbles.length-1;i>=0;i--){
+    const b=bubbles[i];
+    if(Math.hypot(x-b.x,y-b.y)<b.r*1.15){
+      bubbles.splice(i,1);burst(b.x,b.y,b.e,b.h);tone(b.i);say(b.n);
+      if(navigator.vibrate)navigator.vibrate(25);
+      return true;
+    }
+  }
+  return false;
+}
+function tap(x,y){
+  if(!hit(x,y)){
+    tone(Math.floor(Math.random()*8),'triangle');
+    burst(x,y,['⭐','✨','💖'][Math.floor(Math.random()*3)],Math.random()*360);
+  }
+}
+const down={};
+cv.addEventListener('pointerdown',e=>{
+  if(!playing||paused)return;e.preventDefault();
+  down[e.pointerId]={x:e.clientX,y:e.clientY};tap(e.clientX,e.clientY);
+});
+cv.addEventListener('pointermove',e=>{
+  if(!playing||paused||!down[e.pointerId])return;
+  trail.push({x:e.clientX,y:e.clientY,l:1,h:(performance.now()/5)%360});
+});
+['pointerup','pointercancel'].forEach(t=>cv.addEventListener(t,e=>{delete down[e.pointerId]}));
+let last=0,sp=0;
+function loop(t){
+  const dt=paused?0:Math.min((t-last)/16.7,3);last=t;
+  cx.clearRect(0,0,W,H);
+  if(playing){sp-=dt;if(sp<=0){spawn();sp=40+Math.random()*30}}
+  for(const q of trail){
+    cx.globalAlpha=Math.max(q.l,0);cx.fillStyle=`hsl(${q.h},95%,60%)`;
+    cx.beginPath();cx.arc(q.x,q.y,16*q.l+4,0,6.28);cx.fill();q.l-=.03*dt;
+  }
+  trail=trail.filter(q=>q.l>0);
+  cx.globalAlpha=1;
+  for(const b of bubbles){
+    b.y-=b.vy*dt;b.ph+=.03*dt;const x=b.x+Math.sin(b.ph)*14;b.dx=x;
+    const g=cx.createRadialGradient(x-b.r*.3,b.y-b.r*.3,b.r*.1,x,b.y,b.r);
+    g.addColorStop(0,'rgba(255,255,255,.9)');g.addColorStop(.6,`hsla(${b.h},90%,75%,.45)`);g.addColorStop(1,`hsla(${b.h},90%,60%,.75)`);
+    cx.fillStyle=g;cx.beginPath();cx.arc(x,b.y,b.r,0,6.28);cx.fill();
+    cx.lineWidth=3;cx.strokeStyle='rgba(255,255,255,.8)';cx.stroke();
+    cx.font=b.r*1.1+'px serif';cx.textAlign='center';cx.textBaseline='middle';cx.fillText(b.e,x,b.y+b.r*.05);
+  }
+  bubbles=bubbles.filter(b=>b.y>-b.r*2);
+  bubbles.forEach(b=>b.x=b.x);
+  for(const p of parts){
+    p.x+=p.vx*dt;p.y+=p.vy*dt;p.vy+=.3*dt;p.l-=.018*dt;
+    cx.globalAlpha=Math.max(p.l,0);
+    if(p.e){cx.font=p.s+'px serif';cx.fillText(p.e,p.x,p.y)}
+    else{cx.fillStyle=p.c;cx.beginPath();cx.arc(p.x,p.y,p.s/4,0,6.28);cx.fill()}
+  }
+  cx.globalAlpha=1;parts=parts.filter(p=>p.l>0);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+document.getElementById('go').addEventListener('click',()=>{
+  document.getElementById('start').style.display='none';playing=true;
+  try{document.documentElement.requestFullscreen&&document.documentElement.requestFullscreen()}catch(e){}
+  tone(0);say('Pop the bubbles!');
+  for(let i=0;i<4;i++){spawn();bubbles[bubbles.length-1].y=H*(.3+i*.15)}
+});
+const $=id=>document.getElementById(id);
+function hold(el,fn){
+  let t;
+  const c=()=>{clearTimeout(t);el.classList.remove('hold')};
+  el.addEventListener('pointerdown',e=>{e.stopPropagation();e.preventDefault();el.classList.add('hold');t=setTimeout(()=>{c();fn()},600)});
+  ['pointerup','pointerleave','pointercancel'].forEach(n=>el.addEventListener(n,c));
+}
+function setPaused(p){
+  paused=p;$('paused').style.display=p?'flex':'none';
+  if(p){try{speechSynthesis.cancel()}catch(e){}try{ac&&ac.suspend()}catch(e){}}
+  else{try{ac&&ac.resume()}catch(e){}}
+}
+function closeGame(){
+  setPaused(false);paused=true;playing=false;
+  $('paused').style.display='none';$('ctl').style.display='none';$('closed').style.display='flex';
+  try{window.close()}catch(e){}
+}
+hold($('bp'),()=>setPaused(true));
+hold($('bx'),closeGame);
+hold($('resume'),()=>setPaused(false));
+hold($('quit'),closeGame);
+$('again').addEventListener('click',()=>{
+  $('closed').style.display='none';bubbles=[];parts=[];paused=false;playing=true;$('ctl').style.display='flex';try{ac&&ac.resume()}catch(e){}
+});
+$('go').addEventListener('click',()=>{$('ctl').style.display='flex'});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&playing&&!paused)setPaused(true)});
+</script>
+</body>
+</html>
